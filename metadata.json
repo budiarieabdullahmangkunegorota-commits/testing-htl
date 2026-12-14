@@ -1,0 +1,6 @@
+{
+  "name": "Pangandaran Hotel PMS",
+  "description": "Internal 50-room hotel property management system with role-based access control, inventory, rate rules, and audit logging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

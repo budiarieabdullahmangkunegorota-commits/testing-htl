@@ -1,0 +1,422 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Hotel staff user profile and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Staff login email address."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Full display name of staff member."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["OWNER", "FRONT_DESK", "HOUSEKEEPING"],
+          "description": "Role-based access control tier."
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether account is permitted to access the PMS."
+        },
+        "authUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Linked Firebase Auth UID when signed in."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["email", "fullName", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Owner-issued Google email role allowlist entry.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["OWNER", "FRONT_DESK", "HOUSEKEEPING"]
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "fullName", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "HotelSettings": {
+      "title": "HotelSettings",
+      "description": "Singleton property operational and pricing configuration.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^default$",
+          "maxLength": 32
+        },
+        "hotelName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "weekendIncludesFriday": {
+          "type": "boolean"
+        },
+        "defaultHoldHours": {
+          "type": "integer"
+        },
+        "defaultOtaBankFeeBps": {
+          "type": "integer"
+        },
+        "maxDeskDiscountPercent": {
+          "type": "integer"
+        },
+        "bankTransferInfo": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 240
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "hotelName",
+        "weekendIncludesFriday",
+        "defaultHoldHours",
+        "defaultOtaBankFeeBps",
+        "bankTransferInfo",
+        "updatedAt"
+      ]
+    },
+    "RoomType": {
+      "title": "RoomType",
+      "description": "Room category definition (Standard, Superior, Superior Plus).",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "sortOrder": {
+          "type": "integer"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "name", "sortOrder", "isActive", "createdAt", "updatedAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Physical hotel room unit with housekeeping status.",
+      "type": "object",
+      "properties": {
+        "roomNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[A-Za-z0-9-]+$"
+        },
+        "roomTypeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "hkStatus": {
+          "type": "string",
+          "enum": ["READY", "CLEAN_UP", "DIRTY", "OUT_OF_ORDER"]
+        },
+        "hkNote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "hkUpdatedById": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["roomNumber", "roomTypeId", "hkStatus", "isActive", "createdAt", "updatedAt"]
+    },
+    "RateRule": {
+      "title": "RateRule",
+      "description": "Base weekday and weekend IDR rates per room type and meal plan.",
+      "type": "object",
+      "properties": {
+        "roomTypeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "mealPlan": {
+          "type": "string",
+          "enum": ["ROOM_ONLY", "WITH_BREAKFAST"]
+        },
+        "weekdayRate": {
+          "type": "integer",
+          "description": "Whole IDR amount (no decimals)."
+        },
+        "weekendRate": {
+          "type": "integer",
+          "description": "Whole IDR amount (no decimals)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["roomTypeId", "mealPlan", "weekdayRate", "weekendRate", "createdAt", "updatedAt"]
+    },
+    "PeakOverride": {
+      "title": "PeakOverride",
+      "description": "Peak season date range rate override in pure WIB YYYY-MM-DD dates.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "roomTypeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "mealPlan": {
+          "type": "string",
+          "enum": ["ROOM_ONLY", "WITH_BREAKFAST"]
+        },
+        "startDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "endDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "nightlyRate": {
+          "type": "integer"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "roomTypeId",
+        "mealPlan",
+        "startDate",
+        "endDate",
+        "nightlyRate",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AddonCatalog": {
+      "title": "AddonCatalog",
+      "description": "Owner-configured fixed add-on prices (Extra Bed, Early Check-In, Late Check-Out).",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "defaultPrice": {
+          "type": "integer"
+        },
+        "isPerNight": {
+          "type": "boolean"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "name", "defaultPrice", "isPerNight", "isActive", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only tamper-evident audit trail for configuration, inventory, and operational overrides.",
+      "type": "object",
+      "properties": {
+        "actorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "actorEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "action": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "entityType": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "entityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "beforeSummary": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "afterSummary": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["actorId", "action", "entityType", "entityId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Staff user accounts and RBAC role mapping."
+    },
+    "/staff_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Owner-managed email-to-role invitations."
+    },
+    "/hotel_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/HotelSettings" },
+      "description": "Property settings singleton document (default)."
+    },
+    "/room_types/{roomTypeId}": {
+      "schema": { "$ref": "#/entities/RoomType" },
+      "description": "Room categories (Superior, Superior Plus, Standard)."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Individual hotel rooms (101-130, 201-220)."
+    },
+    "/rate_rules/{rateRuleId}": {
+      "schema": { "$ref": "#/entities/RateRule" },
+      "description": "Weekday/Weekend rate rules by room type and meal plan."
+    },
+    "/peak_overrides/{overrideId}": {
+      "schema": { "$ref": "#/entities/PeakOverride" },
+      "description": "Peak season WIB date range rate overrides."
+    },
+    "/addon_catalog/{addonId}": {
+      "schema": { "$ref": "#/entities/AddonCatalog" },
+      "description": "Fixed add-on price catalog."
+    },
+    "/audit_logs/{auditLogId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable append-only audit log records."
+    }
+  }
+}

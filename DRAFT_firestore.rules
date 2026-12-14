@@ -1,0 +1,352 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==========================================
+    // GLOBAL PRIMITIVES & IDENTITY HELPERS
+    // ==========================================
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedOwner() {
+      return isVerifiedUser() && request.auth.token.email == 'budiarieabdullahmangkunegorota@gmail.com';
+    }
+
+    function hasActiveUserDoc() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true;
+    }
+
+    function currentUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isOwner() {
+      return isBootstrappedOwner() || (hasActiveUserDoc() && currentUserRole() == 'OWNER');
+    }
+
+    function isActiveStaff() {
+      return isBootstrappedOwner() || hasActiveUserDoc();
+    }
+
+    function isHousekeepingOrFrontDesk() {
+      return hasActiveUserDoc() && (currentUserRole() == 'FRONT_DESK' || currentUserRole() == 'HOUSEKEEPING');
+    }
+
+    function isValidRole(role) {
+      return role in ['OWNER', 'FRONT_DESK', 'HOUSEKEEPING'];
+    }
+
+    function isValidHkStatus(status) {
+      return status in ['READY', 'CLEAN_UP', 'DIRTY', 'OUT_OF_ORDER'];
+    }
+
+    function isValidMealPlan(plan) {
+      return plan in ['ROOM_ONLY', 'WITH_BREAKFAST'];
+    }
+
+    function isValidWibDate(dateStr) {
+      return dateStr is string && dateStr.size() == 10 && dateStr.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    // ==========================================
+    // VALIDATION BLUEPRINTS
+    // ==========================================
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['email', 'fullName', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'fullName', 'role', 'isActive', 'authUid', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && isValidRole(data.role)
+        && data.isActive is bool
+        && (!('authUid' in data) || (data.authUid is string && data.authUid.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll(['email', 'fullName', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'fullName', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && isValidRole(data.role)
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHotelSettings(data) {
+      return data.keys().hasAll([
+          'id', 'hotelName', 'weekendIncludesFriday', 'defaultHoldHours',
+          'defaultOtaBankFeeBps', 'bankTransferInfo', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'hotelName', 'weekendIncludesFriday', 'defaultHoldHours',
+          'defaultOtaBankFeeBps', 'maxDeskDiscountPercent', 'bankTransferInfo', 'updatedAt'
+        ])
+        && data.id == 'default'
+        && data.hotelName is string && data.hotelName.size() >= 2 && data.hotelName.size() <= 120
+        && data.weekendIncludesFriday is bool
+        && data.defaultHoldHours is int && data.defaultHoldHours >= 1 && data.defaultHoldHours <= 72
+        && data.defaultOtaBankFeeBps is int && data.defaultOtaBankFeeBps >= 0 && data.defaultOtaBankFeeBps <= 1000
+        && (!('maxDeskDiscountPercent' in data) || data.maxDeskDiscountPercent == null || (data.maxDeskDiscountPercent is int && data.maxDeskDiscountPercent >= 0 && data.maxDeskDiscountPercent <= 100))
+        && data.bankTransferInfo is string && data.bankTransferInfo.size() >= 3 && data.bankTransferInfo.size() <= 240
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomType(data) {
+      return data.keys().hasAll(['code', 'name', 'sortOrder', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'name', 'description', 'sortOrder', 'isActive', 'createdAt', 'updatedAt'])
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24 && data.code.matches('^[A-Z0-9_]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 240))
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll(['roomNumber', 'roomTypeId', 'hkStatus', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'roomNumber', 'roomTypeId', 'hkStatus', 'hkNote', 'hkUpdatedAt', 'hkUpdatedById', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.roomNumber is string && data.roomNumber.size() >= 1 && data.roomNumber.size() <= 16 && data.roomNumber.matches('^[A-Za-z0-9\\-]+$')
+        && isValidId(data.roomTypeId)
+        && isValidHkStatus(data.hkStatus)
+        && (!('hkNote' in data) || data.hkNote == null || (data.hkNote is string && data.hkNote.size() <= 240))
+        && (!('hkUpdatedAt' in data) || data.hkUpdatedAt == null || data.hkUpdatedAt is timestamp)
+        && (!('hkUpdatedById' in data) || data.hkUpdatedById == null || isValidId(data.hkUpdatedById))
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRateRule(data) {
+      return data.keys().hasAll(['roomTypeId', 'mealPlan', 'weekdayRate', 'weekendRate', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomTypeId', 'mealPlan', 'weekdayRate', 'weekendRate', 'createdAt', 'updatedAt'])
+        && isValidId(data.roomTypeId)
+        && isValidMealPlan(data.mealPlan)
+        && data.weekdayRate is int && data.weekdayRate >= 0 && data.weekdayRate <= 1000000000
+        && data.weekendRate is int && data.weekendRate >= 0 && data.weekendRate <= 1000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPeakOverride(data) {
+      return data.keys().hasAll([
+          'name', 'roomTypeId', 'mealPlan', 'startDate', 'endDate', 'nightlyRate', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'roomTypeId', 'mealPlan', 'startDate', 'endDate', 'nightlyRate', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && isValidId(data.roomTypeId)
+        && isValidMealPlan(data.mealPlan)
+        && isValidWibDate(data.startDate)
+        && isValidWibDate(data.endDate)
+        && data.startDate <= data.endDate
+        && data.nightlyRate is int && data.nightlyRate >= 0 && data.nightlyRate <= 1000000000
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAddonCatalog(data) {
+      return data.keys().hasAll(['code', 'name', 'defaultPrice', 'isPerNight', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'name', 'defaultPrice', 'isPerNight', 'isActive', 'createdAt', 'updatedAt'])
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 32 && data.code.matches('^[A-Z0-9_]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.defaultPrice is int && data.defaultPrice >= 0 && data.defaultPrice <= 1000000000
+        && data.isPerNight is bool
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorId', 'action', 'entityType', 'entityId', 'createdAt'])
+        && data.keys().hasOnly(['actorId', 'actorEmail', 'action', 'entityType', 'entityId', 'reason', 'beforeSummary', 'afterSummary', 'createdAt'])
+        && isValidId(data.actorId)
+        && (!('actorEmail' in data) || data.actorEmail == null || (data.actorEmail is string && data.actorEmail.size() <= 160))
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 60
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128
+        && (!('reason' in data) || data.reason == null || (data.reason is string && data.reason.size() <= 300))
+        && (!('beforeSummary' in data) || data.beforeSummary == null || (data.beforeSummary is string && data.beforeSummary.size() <= 1000))
+        && (!('afterSummary' in data) || data.afterSummary == null || (data.afterSummary is string && data.afterSummary.size() <= 1000))
+        && data.createdAt is timestamp;
+    }
+
+    // ==========================================
+    // COLLECTION MATCH RULES
+    // ==========================================
+
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (request.auth.uid == userId || isOwner());
+      allow list: if isOwner() && resource.data.role is string;
+      allow create: if isVerifiedUser() && isValidId(userId) && isValidUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (isBootstrappedOwner() && userId == request.auth.uid && incoming().role == 'OWNER' && incoming().email == request.auth.token.email)
+        );
+      allow update: if isOwner() && isValidId(userId) && isValidUser(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'isActive', 'authUid', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /staff_invites/{inviteId} {
+      allow get: if isVerifiedUser() && isValidId(inviteId) && (isOwner() || resource.data.email == request.auth.token.email);
+      allow list: if isOwner() && resource.data.email is string;
+      allow create: if isOwner() && isValidId(inviteId) && isValidStaffInvite(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner() && isValidId(inviteId) && isValidStaffInvite(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().email == existing().email
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'isActive', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /hotel_settings/{settingId} {
+      allow get: if isActiveStaff() && isValidId(settingId);
+      allow list: if false;
+      allow create: if isOwner() && settingId == 'default' && isValidHotelSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner() && settingId == 'default' && isValidHotelSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'hotelName', 'weekendIncludesFriday', 'defaultHoldHours',
+          'defaultOtaBankFeeBps', 'maxDeskDiscountPercent', 'bankTransferInfo', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /room_types/{roomTypeId} {
+      allow get: if isActiveStaff() && isValidId(roomTypeId);
+      allow list: if isActiveStaff() && (isOwner() || resource.data.isActive == true);
+      allow create: if isOwner() && isValidId(roomTypeId) && isValidRoomType(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner() && isValidId(roomTypeId) && isValidRoomType(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'description', 'sortOrder', 'isActive', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isActiveStaff() && isValidId(roomId);
+      allow list: if isActiveStaff() && (isOwner() || resource.data.isActive == true);
+      allow create: if isOwner() && isValidId(roomId) && isValidRoom(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          exists(/databases/$(database)/documents/room_types/$(incoming().roomTypeId)) ||
+          existsAfter(/databases/$(database)/documents/room_types/$(incoming().roomTypeId))
+        );
+      allow update: if isValidId(roomId) && isValidRoom(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'roomNumber', 'roomTypeId', 'hkStatus', 'hkNote', 'hkUpdatedAt', 'hkUpdatedById', 'isActive', 'updatedAt'
+          ])) ||
+          (isHousekeepingOrFrontDesk() && incoming().hkUpdatedById == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'hkStatus', 'hkNote', 'hkUpdatedAt', 'hkUpdatedById', 'updatedAt'
+          ]))
+        );
+      allow delete: if false;
+    }
+
+    match /rate_rules/{rateRuleId} {
+      allow get: if isActiveStaff() && isValidId(rateRuleId);
+      allow list: if isActiveStaff() && resource.data.weekdayRate is int;
+      allow create: if isOwner() && isValidId(rateRuleId) && isValidRateRule(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          exists(/databases/$(database)/documents/room_types/$(incoming().roomTypeId)) ||
+          existsAfter(/databases/$(database)/documents/room_types/$(incoming().roomTypeId))
+        );
+      allow update: if isOwner() && isValidId(rateRuleId) && isValidRateRule(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().roomTypeId == existing().roomTypeId
+        && incoming().mealPlan == existing().mealPlan
+        && incoming().diff(existing()).affectedKeys().hasOnly(['weekdayRate', 'weekendRate', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /peak_overrides/{overrideId} {
+      allow get: if isActiveStaff() && isValidId(overrideId);
+      allow list: if isActiveStaff() && (isOwner() || resource.data.isActive == true);
+      allow create: if isOwner() && isValidId(overrideId) && isValidPeakOverride(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/room_types/$(incoming().roomTypeId));
+      allow update: if isOwner() && isValidId(overrideId) && isValidPeakOverride(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'roomTypeId', 'mealPlan', 'startDate', 'endDate', 'nightlyRate', 'isActive', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /addon_catalog/{addonId} {
+      allow get: if isActiveStaff() && isValidId(addonId);
+      allow list: if isActiveStaff() && (isOwner() || resource.data.isActive == true);
+      allow create: if isOwner() && isValidId(addonId) && isValidAddonCatalog(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner() && isValidId(addonId) && isValidAddonCatalog(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().code == existing().code
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'defaultPrice', 'isPerNight', 'isActive', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /audit_logs/{auditLogId} {
+      allow get: if isOwner() && isValidId(auditLogId);
+      allow list: if isOwner() && resource.data.actorId is string;
+      allow create: if isActiveStaff() && isValidId(auditLogId) && isValidAuditLog(incoming())
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

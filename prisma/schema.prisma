@@ -1,0 +1,337 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// 1. AUTH, RBAC & AUDIT LOGS
+// ==========================================
+
+enum Role {
+  OWNER
+  FRONT_DESK
+  HOUSEKEEPING
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  fullName     String
+  role         Role
+  isActive     Boolean  @default(true)
+  passwordHash String   // Or map to Supabase/Firebase Auth UID
+  createdAt    DateTime @default(now()) @db.Timestamptz
+
+  shifts          Shift[]
+  createdBookings Booking[]  @relation("BookingCreatedBy")
+  voidedBookings  Booking[]  @relation("BookingVoidedBy")
+  recordedPay     Payment[]  @relation("PaymentRecordedBy")
+  voidedPay       Payment[]  @relation("PaymentVoidedBy")
+  hkRoomUpdates   Room[]     @relation("RoomHkUpdatedBy")
+  auditLogs       AuditLog[]
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String
+  actor      User     @relation(fields: [actorId], references: [id])
+  action     String   // e.g., "BOOKING_VOIDED", "HK_OVERRIDE_CHECKIN", "ROOM_SWAPPED", "DISCOUNT_APPLIED"
+  entityType String   // "Booking", "Payment", "Room", "Shift", "RateRule"
+  entityId   String
+  beforeJson Json?
+  afterJson  Json?
+  reason     String?
+  createdAt  DateTime @default(now()) @db.Timestamptz
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+// ==========================================
+// 2. INVENTORY & HOUSEKEEPING
+// ==========================================
+
+enum HkStatus {
+  READY
+  CLEAN_UP
+  DIRTY
+  OUT_OF_ORDER
+}
+
+model RoomType {
+  id          String  @id @default(cuid())
+  code        String  @unique // "STD", "SUP", "SUP_PLUS"
+  name        String  // "Standard", "Superior", "Superior Plus"
+  description String?
+  sortOrder   Int     @default(0)
+  isActive    Boolean @default(true)
+
+  rooms         Room[]
+  rateRules     RateRule[]
+  peakOverrides PeakOverride[]
+  bookings      Booking[]
+}
+
+model Room {
+  id            String    @id @default(cuid())
+  roomNumber    String    @unique // "101".."130", "201".."220"
+  roomTypeId    String
+  roomType      RoomType  @relation(fields: [roomTypeId], references: [id])
+  hkStatus      HkStatus  @default(READY)
+  hkNote        String?
+  hkUpdatedAt   DateTime? @db.Timestamptz
+  hkUpdatedById String?
+  hkUpdatedBy   User?     @relation("RoomHkUpdatedBy", fields: [hkUpdatedById], references: [id])
+  isActive      Boolean   @default(true)
+
+  bookings     Booking[]
+  nightlyLocks BookingNightlyLock[]
+
+  @@index([roomTypeId])
+}
+
+// ==========================================
+// 3. PRICING, PEAK SEASONS & FIXED ADD-ONS
+// ==========================================
+
+enum MealPlan {
+  ROOM_ONLY
+  WITH_BREAKFAST
+}
+
+model HotelSettings {
+  id                     String  @id @default("default")
+  hotelName              String  @default("Pangandaran Hotel")
+  weekendIncludesFriday  Boolean @default(false) // False = Sat only; True = Fri + Sat
+  defaultHoldHours       Int     @default(3)     // Pending DP hold duration
+  defaultOtaBankFeeBps   Int     @default(250)   // 250 bps = 2.50%, 300 bps = 3.00%
+  maxDeskDiscountPercent Int?    // Nullable for v1; Owner can lock ceiling later
+  bankTransferInfo       String  @default("BCA 1234567890 a/n Hotel")
+}
+
+model RateRule {
+  id          String   @id @default(cuid())
+  roomTypeId  String
+  roomType    RoomType @relation(fields: [roomTypeId], references: [id])
+  mealPlan    MealPlan
+  weekdayRate BigInt   // IDR whole integer (Tax Included)
+  weekendRate BigInt   // IDR whole integer (Tax Included)
+
+  @@unique([roomTypeId, mealPlan])
+}
+
+model PeakOverride {
+  id         String   @id @default(cuid())
+  name       String   // e.g., "Lebaran 2027", "Long Weekend Mei"
+  roomTypeId String
+  roomType   RoomType @relation(fields: [roomTypeId], references: [id])
+  mealPlan   MealPlan
+  startDate  DateTime @db.Date // Inclusive WIB date
+  endDate    DateTime @db.Date // Inclusive WIB date
+  nightlyRate BigInt
+
+  @@index([roomTypeId, startDate, endDate])
+}
+
+model AddonCatalog {
+  id           String  @id @default(cuid())
+  code         String  @unique // "EXTRA_BED", "EARLY_CHECKIN", "LATE_CHECKOUT"
+  name         String
+  defaultPrice BigInt  // Owner-configured fixed IDR price
+  isPerNight   Boolean @default(false)
+  isActive     Boolean @default(true)
+}
+
+// ==========================================
+// 4. GUEST CRM & RESERVATIONS
+// ==========================================
+
+model Guest {
+  id             String    @id @default(cuid())
+  fullName       String
+  whatsappNumber String    @unique // Normalized "+628..."
+  idCardNumber   String?   // KTP / Passport
+  notes          String?
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+
+  bookings Booking[]
+}
+
+enum BookingSource {
+  WALK_IN
+  WHATSAPP
+  PHONE
+  CORPORATE
+  AGODA
+  TRAVELOKA
+  BOOKING_COM
+  OTHER_OTA
+}
+
+enum BookingStatus {
+  NEW_PENDING_DP
+  CONFIRMED
+  ARRIVED
+  CHECKED_OUT
+  CANCELLED
+  VOIDED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIAL_DP
+  PAID_IN_FULL
+}
+
+model Booking {
+  id              String        @id @default(cuid())
+  bookingCode     String        @unique // e.g., "BK-2612-001"
+  guestId         String
+  guest           Guest         @relation(fields: [guestId], references: [id])
+  roomId          String
+  room            Room          @relation(fields: [roomId], references: [id])
+  roomTypeId      String
+  roomType        RoomType      @relation(fields: [roomTypeId], references: [id])
+  source          BookingSource
+  externalOtaRef  String?       // For Phase 2 OTA sync & manual extranet cross-check
+  checkInDate     DateTime      @db.Date
+  checkOutDate    DateTime      @db.Date
+  mealPlan        MealPlan      @default(ROOM_ONLY)
+  status          BookingStatus @default(NEW_PENDING_DP)
+  paymentStatus   PaymentStatus @default(UNPAID)
+  holdExpiresAt   DateTime?     @db.Timestamptz
+
+  // Links Stay Extensions as separate paid bookings
+  linkedBookingId String?
+  linkedBooking   Booking?      @relation("BookingExtensions", fields: [linkedBookingId], references: [id])
+  extensions      Booking[]     @relation("BookingExtensions")
+
+  // Financials (cached totals recalculated on folio/payment write)
+  totalAmount     BigInt        @default(0)
+  paidAmount      BigInt        @default(0)
+  discountAmount  BigInt        @default(0)
+  discountReason  String?
+
+  // Anti-tamper & metadata
+  notes           String?
+  voidReason      String?
+  voidedAt        DateTime?     @db.Timestamptz
+  voidedById      String?
+  voidedBy        User?         @relation("BookingVoidedBy", fields: [voidedById], references: [id])
+  createdById     String
+  createdBy       User          @relation("BookingCreatedBy", fields: [createdById], references: [id])
+  createdAt       DateTime      @default(now()) @db.Timestamptz
+  updatedAt       DateTime      @updatedAt @db.Timestamptz
+
+  nightlyLocks BookingNightlyLock[]
+  folioItems   FolioItem[]
+  payments     Payment[]
+
+  @@index([checkInDate, checkOutDate])
+  @@index([status])
+}
+
+// Kernel-level anti-double-booking table.
+// Active bookings hold one row per night [checkInDate, checkOutDate).
+// Cancelled/Voided/CheckedOut-early deletes future night rows in the same DB transaction.
+model BookingNightlyLock {
+  id        String   @id @default(cuid())
+  bookingId String
+  booking   Booking  @relation(fields: [bookingId], references: [id])
+  roomId    String
+  room      Room     @relation(fields: [roomId], references: [id])
+  stayDate  DateTime @db.Date
+
+  @@unique([roomId, stayDate])
+  @@index([bookingId])
+}
+
+// ==========================================
+// 5. FOLIO, SPLIT PAYMENTS & SHIFT HANDOVER
+// ==========================================
+
+enum FolioItemType {
+  ROOM_NIGHT
+  EXTRA_BED
+  EARLY_CHECKIN
+  LATE_CHECKOUT
+  DISCOUNT
+}
+
+model FolioItem {
+  id          String        @id @default(cuid())
+  bookingId   String
+  booking     Booking       @relation(fields: [bookingId], references: [id])
+  itemType    FolioItemType
+  description String
+  unitPrice   BigInt
+  qty         Int           @default(1)
+  totalAmount BigInt        // Negative for DISCOUNT
+  createdAt   DateTime      @default(now()) @db.Timestamptz
+
+  @@index([bookingId])
+}
+
+enum PaymentMethod {
+  CASH
+  QRIS
+  BANK_TRANSFER
+  EDC_CARD
+  OTA_PAYOUT
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+
+model Shift {
+  id                String      @id @default(cuid())
+  staffId           String
+  staff             User        @relation(fields: [staffId], references: [id])
+  status            ShiftStatus @default(OPEN)
+  openedAt          DateTime    @default(now()) @db.Timestamptz
+  closedAt          DateTime?   @db.Timestamptz
+  openingCashFloat  BigInt
+  expectedCash      BigInt?
+  actualCashCounted BigInt?
+  cashVariance      BigInt?
+  qrisTotal         BigInt?
+  transferTotal     BigInt?
+  edcTotal          BigInt?
+  handoverNotes     String?
+
+  payments Payment[]
+
+  @@index([staffId, status])
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  bookingId         String
+  booking           Booking       @relation(fields: [bookingId], references: [id])
+  shiftId           String?       // Required for desk payments; optional for back-office OTA entries
+  shift             Shift?        @relation(fields: [shiftId], references: [id])
+  method            PaymentMethod
+  otaChannel        BookingSource?
+  grossAmount       BigInt        // Cash/QRIS/Transfer collected OR OTA payout from extranet
+  bankFeeBps        Int           @default(0) // e.g., 250 = 2.5%, 300 = 3.0% for OTA_PAYOUT
+  bankFeeAmount     BigInt        @default(0)
+  netRealizedAmount BigInt        // grossAmount - bankFeeAmount
+  referenceNote     String?       // Transfer ref / EDC approval / OTA batch
+  isVoided          Boolean       @default(false)
+  voidReason        String?
+  voidedAt          DateTime?     @db.Timestamptz
+  voidedById        String?
+  voidedBy          User?         @relation("PaymentVoidedBy", fields: [voidedById], references: [id])
+  recordedById      String
+  recordedBy        User          @relation("PaymentRecordedBy", fields: [recordedById], references: [id])
+  recordedAt        DateTime      @default(now()) @db.Timestamptz
+
+  @@index([bookingId])
+  @@index([shiftId])
+}
